@@ -101,6 +101,19 @@ func popCryptoFrame(
 	return f.Frame.(*wire.CryptoFrame)
 }
 
+func popCryptoFrameTail(
+	str interface {
+		PopCryptoFrameTail(protocol.ByteCount) (ackhandler.Frame, bool)
+	},
+	maxLen protocol.ByteCount,
+) *wire.CryptoFrame {
+	f, ok := str.PopCryptoFrameTail(maxLen)
+	if !ok {
+		return nil
+	}
+	return f.Frame.(*wire.CryptoFrame)
+}
+
 func TestCryptoStreamWrite(t *testing.T) {
 	str := newCryptoStream()
 
@@ -147,6 +160,26 @@ func TestCryptoStreamRetransmissions(t *testing.T) {
 	require.Equal(t, &wire.CryptoFrame{Offset: 3, Data: []byte("bar")}, popCryptoFrame(str, protocol.MaxByteCount))
 	require.Equal(t, &wire.CryptoFrame{Offset: 6, Data: []byte("baz")}, popCryptoFrame(str, protocol.MaxByteCount))
 	require.False(t, str.HasData())
+}
+
+
+func TestInitialCryptoStreamOffsetAfterSplitClientHello(t *testing.T) {
+	str := newInitialCryptoStream(true, true)
+	_, err := str.Write([]byte("headmiddletail"))
+	require.NoError(t, err)
+
+	tail := popCryptoFrameTail(str, 4)
+	require.Equal(t, &wire.CryptoFrame{Offset: 10, Data: []byte("tail")}, tail)
+	head := popCryptoFrame(str, expectedCryptoFrameLen(0) + 4)
+	require.Equal(t, &wire.CryptoFrame{Data: []byte("head")}, head)
+	middle := popCryptoFrame(str, protocol.MaxByteCount)
+	require.Equal(t, &wire.CryptoFrame{Offset: 4, Data: []byte("middle")}, middle)
+	require.False(t, str.HasData())
+
+	// A HelloRetryRequest triggers a second ClientHello on the same stream.
+	_, err = str.Write([]byte("retry"))
+	require.NoError(t, err)
+	require.Equal(t, &wire.CryptoFrame{Offset: 14, Data: []byte("retry")}, popCryptoFrame(str, protocol.MaxByteCount))
 }
 
 func TestInitialCryptoStreamServer(t *testing.T) {
